@@ -1,35 +1,34 @@
 import { useMemo } from "react";
 import { metres, type Station } from "../core/net";
+import { walkMs } from "../core/plan";
 import { go, locate, open, useLive, usePrefs, useUI } from "../state";
-import { Bullet, Bullets, Due, Icon, Section, mins, stationOf, useNet, useNow } from "./bits";
+import { Bullet, Bullets, Count, Due, Icon, mins, stationOf, useNet, useNow } from "./bits";
 import { useGroups } from "./Station";
 import { useStatus } from "./Lines";
-import { walkMs } from "../core/plan";
 
-/** A station with its next trains each way, without opening it. */
+/** A station and the next two trains each way. */
 function Card({ s, away }: { s: Station; away?: number }) {
-  const now = useNow(1000), groups = useGroups(s, now), net = useNet();
+  const now = useNow(1000), groups = useGroups(s, now);
   return (
-    <li className="card"><button type="button" onClick={() => stationOf(s.id)}>
-      <header><b>{s.n}</b>{away != null ? <small><Icon n="walk" size={15} />{mins(walkMs(away))}</small> : <Bullets ids={s.routes} size={18} />}</header>
-      {groups.slice(0, 4).map((g) => <div key={g.key} className="way"><small>{g.title}</small><span>{g.list.slice(0, 3).map((a) => <span className="next" key={a.t.id}><Bullet id={a.t.route} size={21} /><Due at={a.at} now={now} /></span>)}</span></div>)}
-      {!groups.length && <small>{net.stations[s.id].sys === "subway" ? "No trains due" : "No trains due soon"}</small>}
+    <li className="near"><button type="button" onClick={() => stationOf(s.id)}>
+      <header><b>{s.n}{s.sys !== "subway" && <small>{s.sys === "lirr" ? "LIRR" : "Metro-North"}</small>}</b>{away != null && <small>{mins(walkMs(away))} walk</small>}</header>
+      {groups.slice(0, 4).map((g) => <div key={g.key} className="way"><span>{g.title}</span>{g.list.slice(0, 2).map((a) => <span className="next" key={a.t.id}><Bullet id={a.t.route} size={22} mini /><Due at={a.at} now={now} /></span>)}</div>)}
+      {!groups.length && <small>No trains due</small>}
     </button></li>
   );
 }
 
 export function Near() {
-  const net = useNet(), me = useUI((u) => u.me), locating = useUI((u) => u.locating), names = usePrefs((p) => p.names), trains = useLive((l) => l.trains), updated = useLive((l) => l.updated), status = useStatus();
+  const net = useNet(), me = useUI((u) => u.me), locating = useUI((u) => u.locating), names = usePrefs((p) => p.names), trains = useLive((l) => l.trains), status = useStatus();
   const saved = names.flatMap((k) => { const id = net.stop.get(k); return id == null ? [] : [net.stations[id]]; }), key = me ? `${me[0].toFixed(3)},${me[1].toFixed(3)}` : "";
-  const near = useMemo(() => (me ? net.near(me).slice(0, 6) : []), [key]), far = near[0] && near[0].d > 4000, trouble = [...status].filter(([, s]) => s.level === "bad" || s.level === "warn" || s.level === "late");
-  const hubs = useMemo(() => ["Times Sq-42 St", "Grand Central-42 St", "14 St-Union Sq", "Atlantic Av-Barclays Ctr"].map((n) => net.stations.find((s) => s.n === n)!).filter(Boolean), []);
+  const near = useMemo(() => (me ? net.near(me, 2500).slice(0, 5) : []), [key]), running = useMemo(() => trains.filter((t) => t.state !== "waiting").length, [trains]);
+  const trouble = [...status].filter(([r, s]) => net.routes[r].sys === "subway" && (s.level === "bad" || s.level === "warn" || s.level === "late")).map(([r]) => r);
   return (
     <div className="scroll">
-      {trouble.length > 0 && <button type="button" className="trouble" onClick={() => (trouble.length === 1 ? open({ p: "line", id: trouble[0][0] }) : go("alerts"))}><i className={`lamp ${trouble.some(([, s]) => s.level === "bad") ? "bad" : "warn"}`} /><span>Problems on</span><Bullets ids={trouble.map(([r]) => r).filter((r) => net.routes[r].sys === "subway")} size={22} />{(["lirr", "mnr"] as const).filter((k) => trouble.some(([r]) => net.routes[r].sys === k)).map((k) => <span key={k}>{k === "lirr" ? "LIRR" : "Metro-North"}</span>)}<Icon n="go" size={16} /></button>}
-      {saved.length > 0 && <Section title="Saved"><ul className="cards">{saved.map((s) => <Card key={s.id} s={s} away={me ? metres(me, s.at) < 2500 ? metres(me, s.at) : undefined : undefined} />)}</ul></Section>}
-      {me && !far ? <Section title="Near you"><ul className="cards">{near.filter((x) => !saved.includes(x.s) && x.d < 2500).map((x) => <Card key={x.s.id} s={x.s} away={x.d} />)}</ul></Section>
-        : <><div className="ask"><h1>{updated ? `${trains.filter((t) => t.state !== "waiting").length} trains are running right now` : "Finding every train"}</h1><p>{far ? "You're far from the nearest station, so here are the big ones." : "Tap any of them on the map, or see what's leaving near you."}</p>{!far && <button type="button" className="btn main" disabled={locating} onClick={() => locate()}><Icon n="locate" size={20} />{locating ? "Finding you…" : "Show stations near me"}</button>}</div>
-          {!saved.length && <Section title="Busiest stations"><ul className="cards">{hubs.map((s) => <Card key={s.id} s={s} />)}</ul></Section>}</>}
+      {trouble.length > 0 && <button type="button" className="trouble" onClick={() => (trouble.length === 1 ? open({ p: "line", id: trouble[0] }) : go("status"))}>Delays on <Bullets ids={trouble} size={21} /><Icon n="go" size={16} /></button>}
+      {saved.length > 0 && <ul className="stops">{saved.map((s) => { const d = me ? metres(me, s.at) : Infinity; return <Card key={s.id} s={s} away={d < 2500 ? d : undefined} />; })}</ul>}
+      {near.length > 0 ? <ul className="stops">{near.filter((x) => !saved.includes(x.s)).map((x) => <Card key={x.s.id} s={x.s} away={x.d} />)}</ul>
+        : <div className={saved.length ? "ask after" : "ask"}>{!saved.length && <h1>{running ? <><Count n={running} /> trains running</> : "Finding every train"}</h1>}<p>{me ? "No stations close to you. Search for one above." : "Tap one on the map, or see what's leaving near you."}</p>{!me && <button type="button" className="btn main" disabled={locating} onClick={() => locate()}>{locating ? "Finding you…" : "Show stations near me"}</button>}</div>}
     </div>
   );
 }

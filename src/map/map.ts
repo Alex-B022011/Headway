@@ -2,7 +2,7 @@ import * as maplibre from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
-import { slice, type LngLat, type Net, type Sys } from "../core/net";
+import { metres, slice, type LngLat, type Net, type Sys } from "../core/net";
 import { body, place, stuck, type Train } from "../core/trains";
 import type { Trip } from "../core/plan";
 
@@ -97,9 +97,13 @@ export class LiveMap {
     }
   }
 
+  private alpha = new Map<string, number>();
+  private born = 0;
+  /** Opacity moves toward its goal, so trains fade in, out and back instead of blinking. */
+  private fade(id: string, goal: number, dt: number) { const a = this.alpha.get(id) ?? 0, n = calm() ? goal : a + (goal - a) * (1 - Math.exp(-dt / 160)); this.alpha.set(id, n); return n; }
   private pen!: CanvasRenderingContext2D;
   private marks = new Map<string, HTMLCanvasElement>();
-  private dots: { id: string; r: string; at: LngLat; h: number; go: boolean; late: number; dim: boolean; body: LngLat[] | null; x: number; y: number }[] = [];
+  private dots: { id: string; r: string; at: LngLat; h: number; go: boolean; late: number; dim: boolean; a: number; pick: boolean; body: LngLat[] | null; x: number; y: number }[] = [];
   private hit(x: number, y: number, reach: number) { let best: { id: string; d: number } | null = null; for (const p of this.dots) { const d = Math.hypot(p.x - x, p.y - y) + (p.dim ? 6 : 0); if (d < reach && (!best || d < best.d)) best = { id: p.id, d }; } return best; }
   /** A line's bullet on a white edge, drawn once per size. */
   private mark(id: string, r: number): HTMLCanvasElement {
@@ -116,16 +120,21 @@ export class LiveMap {
     const c = this.pen, m = this.map, el = c.canvas, w = m.getContainer().clientWidth, h = m.getContainer().clientHeight, q = Math.min(3, devicePixelRatio || 1), zoom = m.getZoom();
     if (el.width !== Math.round(w * q) || el.height !== Math.round(h * q)) { el.width = Math.round(w * q); el.height = Math.round(h * q); }
     c.setTransform(q, 0, 0, q, 0, 0); c.clearRect(0, 0, w, h); c.lineCap = c.lineJoin = "round";
-    const far = zoom < 11.6, r = far ? Math.max(1.9, 1.9 + (zoom - 8) * 0.8) : Math.min(12, 6.2 + (zoom - 11.6) * 1.35), side = far ? 1.2 : Math.min(7, 2.6 + (zoom - 11.6) * 1.1), list = this.dots;
+    const far = zoom < 11.6, r0 = far ? Math.max(1.9, 1.9 + (zoom - 8) * 0.8) : Math.min(12, 6.2 + (zoom - 11.6) * 1.35), side = far ? 1.2 : Math.min(7, 2.6 + (zoom - 11.6) * 1.1), list = this.dots;
     for (const p of list) { const s = m.project(p.at), a = (p.h * Math.PI) / 180; p.x = s.x + (p.go ? Math.cos(a) * side : 0); p.y = s.y + (p.go ? Math.sin(a) * side : 0); }
+    // The first trains spread outward from the middle of the view.
+    const age = performance.now() - this.born, grow = (p: { x: number; y: number }) => { if (age > 2200 || calm()) return 1; const t = Math.max(0, Math.min(1, (age - Math.hypot(p.x - w / 2, p.y - h * 0.3) * 2.4) / 420)); return t === 0 ? 0 : 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2; };
     if (zoom >= 12.8) { const wide = Math.min(20, 3 + (zoom - 12.8) * 2.7); for (const p of list) if (p.body) {
       const a = (p.h * Math.PI) / 180, dx = p.go ? Math.cos(a) * side : 0, dy = p.go ? Math.sin(a) * side : 0;
-      c.globalAlpha = p.dim ? 0.3 : 1; c.beginPath(); p.body.forEach((b, i) => { const s = m.project(b); if (i) c.lineTo(s.x + dx, s.y + dy); else c.moveTo(s.x + dx, s.y + dy); });
+      c.globalAlpha = p.a * grow(p); c.beginPath(); p.body.forEach((b, i) => { const s = m.project(b); if (i) c.lineTo(s.x + dx, s.y + dy); else c.moveTo(s.x + dx, s.y + dy); });
       c.strokeStyle = "#fff"; c.lineWidth = wide + 3.5; c.stroke(); c.strokeStyle = this.net.routes[p.r].c; c.lineWidth = wide; c.stroke();
     } }
     for (const p of list) {
       if (p.x < -40 || p.y < -40 || p.x > w + 40 || p.y > h + 40) continue;
-      c.globalAlpha = p.dim ? 0.3 : 1;
+      const k = grow(p), r = r0 * (0.4 + 0.6 * k) * (p.pick ? 1.25 : 1);
+      if (k <= 0) continue;
+      c.globalAlpha = p.a * Math.min(1, k);
+      if (p.pick && !calm()) { const w = (performance.now() % 1800) / 1800; c.strokeStyle = this.net.routes[p.r].c; c.globalAlpha = (1 - w) * 0.8; c.lineWidth = 3; c.beginPath(); c.arc(p.x, p.y, r * (1.2 + w * 1.5), 0, 7); c.stroke(); c.globalAlpha = p.a; }
       if (p.late && !p.dim) { c.fillStyle = p.late > 1 ? "rgba(255,77,70,.5)" : "rgba(245,165,36,.5)"; c.beginPath(); c.arc(p.x, p.y, r * 1.2 + (far ? 2.5 : 5), 0, 7); c.fill(); }
       if (far) { c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.fillStyle = this.net.routes[p.r].c; c.fill(); c.lineWidth = Math.max(0.8, r * 0.3); c.strokeStyle = "#fff"; c.stroke(); continue; }
       if (p.go) { c.save(); c.translate(p.x, p.y); c.rotate((p.h * Math.PI) / 180); c.fillStyle = "#fff"; c.beginPath(); c.moveTo(0, -r * 1.95); c.lineTo(r * 0.72, -r * 0.95); c.lineTo(-r * 0.72, -r * 0.95); c.closePath(); c.fill(); c.restore(); }
@@ -143,10 +152,10 @@ export class LiveMap {
       { ...src, id: "green", type: "fill", "source-layer": "landcover", filter: ["in", ["get", "class"], ["literal", ["grass", "wood"]]], paint: { "fill-color": C.park, "fill-opacity": z([8, 0.5], [12, 1]) } },
       { ...src, id: "parks", type: "fill", "source-layer": "park", paint: { "fill-color": C.park } },
       { ...src, id: "water", type: "fill", "source-layer": "water", paint: { "fill-color": C.water } },
-      { ...src, id: "buildings", minzoom: 14, type: "fill", "source-layer": "building", paint: { "fill-color": C.building, "fill-opacity": z([14, 0], [15, 1]) } },
+      { ...src, id: "buildings", minzoom: 15, type: "fill", "source-layer": "building", paint: { "fill-color": C.building, "fill-opacity": z([15, 0], [16, 1]) } },
       road("minor", ["minor", "tertiary", "service"], C.road, [[12.5, 0.4], [15, 3], [18, 18]], 12.5), road("major", ["primary", "secondary", "trunk", "motorway"], C.major, [[9, 0.4], [12, 1.2], [15, 5.5], [18, 28]], 9),
       { ...src, id: "borders", type: "line", "source-layer": "boundary", filter: ["==", ["get", "admin_level"], 4], paint: { "line-color": C.label, "line-opacity": 0.35, "line-dasharray": [3, 3] } },
-      { ...src, id: "street-names", minzoom: 14.2, type: "symbol", "source-layer": "transportation_name", filter: ["!", ["in", ["get", "class"], ["literal", ["path", "rail", "transit", "service"]]]], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": FONT, "text-size": z([14, 10.5], [17, 13]) }, paint: { "text-color": C.label, "text-halo-color": C.halo, "text-halo-width": 1.2 } },
+      { ...src, id: "street-names", minzoom: 15, type: "symbol", "source-layer": "transportation_name", filter: ["!", ["in", ["get", "class"], ["literal", ["path", "rail", "transit", "service"]]]], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": FONT, "text-size": z([14, 10.5], [17, 13]) }, paint: { "text-color": C.label, "text-halo-color": C.halo, "text-halo-width": 1.2 } },
       { id: "rail-edge", ...track, filter: ["!", sub], paint: { "line-color": C.plate, "line-width": width(1.6, 0.8), "line-opacity": 0.6 } },
       { id: "rail", ...track, filter: ["!", sub], paint: { "line-color": theme === "dark" ? ["get", "c"] : C.rail, "line-width": width(0, 0.75) } },
       { id: "track-edge", ...track, filter: sub, paint: { "line-color": C.plate, "line-width": width(1.8), "line-offset": offset } },
@@ -157,7 +166,7 @@ export class LiveMap {
       { ...src, id: "places", maxzoom: 14, type: "symbol", "source-layer": "place", filter: ["in", ["get", "class"], ["literal", ["city", "town", "suburb", "neighbourhood"]]], layout: { "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]], "text-font": FONT, "text-size": z([8, 11], [13, 13.5]), "text-max-width": 7, "text-letter-spacing": 0.02, "symbol-sort-key": ["get", "rank"] }, paint: { "text-color": C.label, "text-halo-color": C.halo, "text-halo-width": 1.2 } },
       { id: "rail-stops", type: "circle", source: "stops", filter: ["!", sub], minzoom: 9, paint: { "circle-radius": z([9, 1.6], [13, 4.5], [16, 8]), "circle-color": C.stop, "circle-stroke-color": C.plate, "circle-stroke-width": z([9, 0.6], [13, 1.8]), "circle-stroke-opacity": 1 } },
       { id: "stops", type: "circle", source: "stops", filter: sub, minzoom: 10.4, paint: { "circle-radius": z([10.4, 1.1], [12, 2.7], [14, 5], [17, 9]), "circle-color": C.stop, "circle-stroke-color": theme === "dark" ? C.plate : C.ink, "circle-stroke-width": z([10.4, 0.5], [14, 2]) } },
-      { id: "stop-names", type: "symbol", source: "stops", filter: sub, minzoom: 12.4, layout: { "text-field": ["step", ["zoom"], ["get", "n"], 13.4, ["format", ["get", "n"], {}, "\n", {}, ["image", ["get", "b"]], {}]] as any, "text-font": BOLD, "text-size": z([12.4, 11], [16, 14.5]), "text-anchor": "left", "text-offset": [0.95, 0], "text-max-width": 10, "text-justify": "left", "text-line-height": 1.22, "symbol-sort-key": ["-", 0, ["get", "w"]] }, paint: { "text-color": C.ink, "text-halo-color": C.halo, "text-halo-width": 1.8 } },
+      { id: "stop-names", type: "symbol", source: "stops", filter: sub, minzoom: 12.4, layout: { "text-field": ["step", ["zoom"], ["get", "n"], 14, ["format", ["get", "n"], {}, "\n", {}, ["image", ["get", "b"]], {}]] as any, "text-font": BOLD, "text-size": z([12.4, 11], [16, 13.5]), "text-anchor": "left", "text-offset": [0.95, 0], "text-max-width": 10, "text-justify": "left", "text-line-height": 1.22, "symbol-sort-key": ["-", 0, ["get", "w"]] }, paint: { "text-color": C.ink, "text-halo-color": C.halo, "text-halo-width": 1.8 } },
       { id: "rail-names", type: "symbol", source: "stops", filter: ["!", sub], minzoom: 10.2, layout: { "text-field": ["get", "n"], "text-font": BOLD, "text-size": z([10, 10.5], [15, 14]), "text-anchor": "left", "text-offset": [0.9, 0], "text-max-width": 9, "text-justify": "left" }, paint: { "text-color": C.ink, "text-halo-color": C.halo, "text-halo-width": 1.6 } },
       { id: "chosen", type: "circle", source: "pin", paint: { "circle-radius": z([9, 7], [14, 12]), "circle-color": C.ink, "circle-stroke-color": C.plate, "circle-stroke-width": 4 } },
     ];
@@ -173,8 +182,8 @@ export class LiveMap {
   setTrains(t: Train[]) { this.trains = t; }
 
   choose(p: typeof this.pick, follow: boolean) {
-    this.pick = p; this.follow = follow;
-    void this.ready.then(() => { this.emphasis(); if (p.route) { const o = this.net.data.orders[p.route.replace(/X$/, "")] ?? [], at = (x: number) => (x < 0 ? -x - 1 : x); this.source("path").setData(fc(o.flatMap((x, i) => (i && x >= 0 ? [feat({ type: "LineString", coordinates: this.net.path(at(o[i - 1]), x).pts }, { c: this.net.routes[p.route!].c })] : [])))); this.hasTrace = true; } this.source("pin").setData(p.station == null ? none : fc([feat({ type: "Point", coordinates: this.net.stations[p.station].at })])); });
+    this.pick = p; this.follow = follow; this.faded = performance.now() + 700;
+    void this.ready.then(() => { this.emphasis(); cancelAnimationFrame(this.drawing); if (p.route) { const o = this.net.data.orders[p.route.replace(/X$/, "")] ?? [], at = (x: number) => (x < 0 ? -x - 1 : x); this.reveal(o.flatMap((x, i) => (i && x >= 0 ? [feat({ type: "LineString", coordinates: this.net.path(at(o[i - 1]), x).pts }, { c: this.net.routes[p.route!].c })] : []))); this.hasTrace = true; } this.source("pin").setData(p.station == null ? none : fc([feat({ type: "Point", coordinates: this.net.stations[p.station].at })])); });
   }
   private source(id: string) { return this.map.getSource(id) as maplibre.GeoJSONSource; }
   /** Fades everything except the line or train being looked at. */
@@ -185,13 +194,34 @@ export class LiveMap {
     const mine: any = r ? ["case", ["in", `,${route},`, ["get", "r"]], 1, 0.15] : 1;
     for (const id of ["stops", "rail-stops"]) m.setPaintProperty(id, "circle-opacity", mine); for (const id of ["stop-names", "rail-names"]) m.setPaintProperty(id, "text-opacity", mine);
   }
+  private faded = 0;
+  private drawing = 0;
+  /** Draws a line from its start to its end over most of a second. */
+  private reveal(list: Feature[]) {
+    cancelAnimationFrame(this.drawing);
+    const lines = list.map((f) => (f.geometry as any).coordinates as LngLat[]), size = lines.map((l) => l.reduce((s, p, i) => (i ? s + metres(l[i - 1], p) : 0), 0)), total = size.reduce((a, b) => a + b, 0), t0 = performance.now(), src = this.source("path");
+    if (calm() || total < 1) { src.setData(fc(list)); return; }
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 850), want = total * (1 - (1 - k) ** 3); let left = want;
+      if (k === 1) { src.setData(fc(list)); return; }
+      const out: Feature[] = [];
+      for (let i = 0; i < lines.length && left > 0; i++) {
+        if (size[i] <= left) { out.push(list[i]); left -= size[i]; continue; }
+        const pts: LngLat[] = [lines[i][0]]; let d = 0;
+        for (let j = 1; j < lines[i].length; j++) { const a = lines[i][j - 1], b = lines[i][j], m = metres(a, b); if (d + m >= left) { const f = m ? (left - d) / m : 0; pts.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]); break; } pts.push(b); d += m; }
+        if (pts.length > 1) out.push({ ...list[i], geometry: { type: "LineString", coordinates: pts } }); left = 0;
+      }
+      src.setData(fc(out)); this.drawing = requestAnimationFrame(step);
+    };
+    this.drawing = requestAnimationFrame(step);
+  }
   private routed = false;
   private riding = new Set<string>();
 
   /** Draws a planned trip, or clears it. */
   route(trip: Trip | null, from?: LngLat, to?: LngLat) {
     void this.ready.then(() => {
-      this.routed = !!trip; this.riding = new Set(trip?.legs.flatMap((l) => (l.ride.train ? [l.ride.train.id] : [])));
+      cancelAnimationFrame(this.drawing); this.routed = !!trip; this.riding = new Set(trip?.legs.flatMap((l) => (l.ride.train ? [l.ride.train.id] : [])));
       if (!trip || !from || !to) { this.source("path").setData(none); this.source("done").setData(none); return this.emphasis(); }
       const at = (s: number) => this.net.stations[s].at, rides: Feature[] = [], walks: LngLat[][] = [[from, at(trip.start)], [at(trip.end), to]];
       trip.legs.forEach((l, i) => {
@@ -200,7 +230,7 @@ export class LiveMap {
         rides.push(feat({ type: "LineString", coordinates: pts }, { c: this.net.routes[l.ride.route].c }));
         const n = trip.legs[i + 1]; if (n && l.ride.stops[l.to].s !== n.ride.stops[n.from].s) walks.push([at(l.ride.stops[l.to].s), at(n.ride.stops[n.from].s)]);
       });
-      this.source("path").setData(fc(rides)); this.source("done").setData(fc(walks.map((w) => feat({ type: "LineString", coordinates: w })))); this.emphasis();
+      this.reveal(rides); this.faded = performance.now() + 700; this.source("done").setData(fc(walks.map((w) => feat({ type: "LineString", coordinates: w })))); this.emphasis();
     });
   }
   fitTrip(trip: Trip, from: LngLat, to: LngLat) { this.fit([from, to, ...trip.legs.flatMap((l) => l.ride.stops.slice(l.from, l.to + 1).map((s) => this.net.stations[s.s].at))]); }
@@ -219,7 +249,7 @@ export class LiveMap {
   where(id: string): LngLat | null { return this.shown.get(id)?.at ?? null; }
 
   private draw(t: number) {
-    const zoom = this.map.getZoom(), gap = zoom > 13 || this.follow ? 30 : zoom > 11 ? 60 : 160;
+    const zoom = this.map.getZoom(), gap = (this.born && t - this.born < 2300) || this.faded > t ? 16 : zoom > 13 || this.follow ? 30 : zoom > 11 ? 60 : 160;
     if (t - this.last < gap ||  document.hidden) return;
     const dt = Math.min(1500, t - this.last); this.last = t;
     const now = Date.now(), v = this.map.getBounds(), px = 0.15 * (v.getEast() - v.getWest()), py = 0.15 * (v.getNorth() - v.getSouth()), dots: typeof this.dots = [], { train, route } = this.pick, ease = 1 - Math.exp(-dt / 900), alive = new Set<string>();
@@ -235,10 +265,13 @@ export class LiveMap {
       if (x.id !== train && (at[0] < v.getWest() - px || at[0] > v.getEast() + px || at[1] < v.getSouth() - py || at[1] > v.getNorth() + py)) continue;
       if (route && route.replace(/X$/, "") !== x.route.replace(/X$/, "") && x.id !== train) continue;
       const wait = stuck(this.net, x, now), late = wait ? 2 : (x.late ?? 0) >= 600 ? 2 : (x.late ?? 0) >= 300 ? 1 : 0;
+      const dim = train ? x.id !== train : this.routed ? !this.riding.has(x.id) : false;
       const b = zoom >= 12.8 ? body(this.net, x, s) : null, dx = at[0] - s.at[0], dy = at[1] - s.at[1];
-      dots.push({ id: x.id, r: x.route, at, h: s.bearing, go: !!s.path, late, dim: train ? x.id !== train : this.routed ? !this.riding.has(x.id) : false, body: b && b.map(([p, q]): LngLat => [p + dx, q + dy]), x: 0, y: 0 });
+      dots.push({ id: x.id, r: x.route, at, h: s.bearing, go: !!s.path, late, dim, a: this.fade(x.id, dim ? 0.22 : 1, dt), pick: x.id === train, body: b && b.map(([p, q]): LngLat => [p + dx, q + dy]), x: 0, y: 0 });
     }
+    for (const k of this.alpha.keys()) if (!alive.has(k)) this.alpha.delete(k);
     if (this.shown.size > alive.size + 60) for (const k of this.shown.keys()) if (!alive.has(k)) this.shown.delete(k);
+    if (!this.born && dots.length) this.born = performance.now();
     this.dots = dots.sort((a, b) => Number(b.dim) - Number(a.dim) || a.late - b.late || (a.id < b.id ? -1 : 1)); this.paint();
     const sel = train ? this.trains.find((x) => x.id === train) : null;
     if (sel && !this.routed && t - this.traced > 900) {

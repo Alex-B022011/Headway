@@ -24,7 +24,7 @@ export function readAlerts(net: Net, feed: any, sys: string, now: number): Alert
     }
     const title = english(a.header_text), type = String(m.alert_type ?? "Notice");
     if (!title || (!routes.size && !stations.size)) continue;
-    out.push({ id: String(e.id), type: type.replace(/^Planned - /, ""), level: level(type), title, body: english(a.description_text), routes: [...routes], stations: [...stations], from: (p.start ?? 0) * 1000, until: p.end ? p.end * 1000 : null, updated: (m.updated_at ?? 0) * 1000, now: !!live, rank });
+    out.push({ id: String(e.id), type: type.replace(/^Planned - /, "").replace(/(?<=\s)[A-Z](?=[a-z])/g, (c) => c.toLowerCase()), level: level(type), title, body: english(a.description_text), routes: [...routes], stations: [...stations], from: (p.start ?? 0) * 1000, until: p.end ? p.end * 1000 : null, updated: (m.updated_at ?? 0) * 1000, now: !!live, rank });
   }
   return out.sort((a, b) => Number(b.now) - Number(a.now) || (a.now ? b.rank - a.rank : a.from - b.from));
 }

@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 import type { Alert, Level } from "../core/alerts";
-import type { Net, Sys } from "../core/net";
+import type { Net } from "../core/net";
 import { place, stuck, type Train } from "../core/trains";
-import { back, open, useLive } from "../state";
+import { open, useLive } from "../state";
 import { AlertRow } from "./Alerts";
-import { Bullet, Bullets, Icon, Section, clock, lineName, mins, stationOf, trainOf, useNet, useNow } from "./bits";
+import { Bullet, Bullets, Head, Icon, More, Rich, Section, clock, lineName, mins, stationOf, trainOf, useNet, useNow } from "./bits";
 
 const same = (a: string, b: string) => a.replace(/X$/, "") === b.replace(/X$/, "");
 export interface Status { level: Level | "good" | "late" | "off"; text: string; running: number }
@@ -20,16 +20,23 @@ function status(net: Net, r: string, alerts: Alert[], trains: Train[]): Status {
   if (!mine.length) return { level: "off", text: "No trains now", running: 0 };
   return { level: "good", text: "Good service", running: mine.length };
 }
-const GROUPS = [["1", "2", "3"], ["4", "5", "6"], ["7"], ["A", "C", "E"], ["B", "D", "F", "M"], ["G"], ["J", "Z"], ["L"], ["N", "Q", "R", "W"], ["GS", "FS", "H"], ["SI"]];
+const ORDER = ["1", "2", "3", "4", "5", "6", "7", "A", "C", "E", "B", "D", "F", "M", "G", "J", "Z", "L", "N", "Q", "R", "W", "GS", "FS", "H", "SI"];
 
-export function Lines() {
-  const net = useNet(), all = useStatus(), rails = (s: Sys) => Object.keys(net.routes).filter((r) => net.routes[r].sys === s && net.data.orders[r]?.length), total = useLive((l) => l.trains).filter((t) => t.state !== "waiting").length;
-  const Row = ({ r }: { r: string }) => { const s = all.get(r)!; return <li><button type="button" className="plain" onClick={() => open({ p: "line", id: r })}>{net.routes[r].sys === "subway" ? <Bullet id={r} size={32} /> : <i className="swatch" style={{ background: net.routes[r].c }} />}<span><b>{net.routes[r].sys === "subway" && !["GS", "FS", "H", "SI"].includes(r) ? s.text : net.routes[r].n}</b><small>{["GS", "FS", "H", "SI"].includes(r) || net.routes[r].sys !== "subway" ? `${s.text}${s.running ? `, ${s.running} running` : ""}` : `${s.running} trains running`}</small></span><i className={`lamp ${s.level}`} /></button></li>; };
+/** Trouble first with a reason, then everything that's fine as plain letters. */
+export function Status() {
+  const net = useNet(), all = useStatus(), alerts = useLive((l) => l.alerts), at = useLive((l) => l.alertsAt), lifts = useLive((l) => l.outages).filter((o) => o.now).length;
+  const rail = Object.keys(net.routes).filter((r) => net.routes[r].sys !== "subway" && net.data.orders[r]?.length), ids = [...ORDER, ...rail], bad = ids.filter((r) => ["bad", "warn", "late"].includes(all.get(r)!.level)), work = ids.filter((r) => all.get(r)!.level === "plan"), fine = ids.filter((r) => ["good", "off"].includes(all.get(r)!.level));
+  const why = (r: string) => alerts.find((a) => a.now && (a.level === "bad" || a.level === "warn") && a.routes.some((x) => same(x, r)))?.title ?? "Trains are running behind the timetable";
+  // Lines stopped by the same thing share one row.
+  const groups = [...bad.reduce((m, r) => { const t = why(r), k = /^Trains are running/.test(t) ? r : t; return m.set(k, [...(m.get(k) ?? []), r]); }, new Map<string, string[]>()).values()];
+  const Grid = ({ list }: { list: string[] }) => <div className="grid">{list.map((r) => <button type="button" key={r} aria-label={lineName(net.routes[r])} onClick={() => open({ p: "line", id: r })}><Bullet id={r} size={net.routes[r].sys === "subway" ? 42 : 30} /></button>)}</div>;
+  if (!at) return <div className="scroll"><p className="empty">Getting service status.</p></div>;
   return (
-    <div className="scroll"><h1 className="title">{total ? `${total} trains running` : "Lines"}</h1>
-      <ul className="list lines">{GROUPS.flat().map((r) => <Row key={r} r={r} />)}</ul>
-      <Section title="Long Island Rail Road"><ul className="list">{rails("lirr").map((r) => <Row key={r} r={r} />)}</ul></Section>
-      <Section title="Metro-North"><ul className="list">{rails("mnr").map((r) => <Row key={r} r={r} />)}</ul></Section>
+    <div className="scroll">
+      {bad.length > 0 && <Section title="Delays and changes"><ul className="list">{groups.map(([r, ...rest]) => <li key={r}><button type="button" className="plain top" onClick={() => open({ p: "line", id: r })}><span className="bullets">{[r, ...rest].map((x) => <Bullet key={x} id={x} size={32} mini />)}</span><span><b>{all.get(r)!.text}{net.routes[r].sys !== "subway" && ` on ${[r, ...rest].map((x) => net.routes[x].t).join(", ")}`}</b><small className="clip"><Rich text={why(r)} size={15} /></small></span></button></li>)}</ul></Section>}
+      {work.length > 0 && <Section title="Planned work"><Grid list={work} /></Section>}
+      {fine.length > 0 && <Section title="Good service"><Grid list={fine} /></Section>}
+      <ul className="list ends-list"><li><button type="button" className="plain" onClick={() => open({ p: "soon" })}><span><b>Coming up</b></span><small>{alerts.filter((a) => !a.now).length}</small><Icon n="go" size={17} /></button></li><li><button type="button" className="plain" onClick={() => open({ p: "lifts" })}><span><b>Elevators and escalators out</b></span><small>{lifts}</small><Icon n="go" size={17} /></button></li></ul>
     </div>
   );
 }
@@ -58,19 +65,20 @@ export function Line({ id }: { id: string }) {
   }).sort((a, b) => a.y - b.y);
   // Nudge trains apart where they bunch, so none hides another.
   for (const way of [true, false]) { let last = -9; for (const c of cars) if (c.down === way) { c.y = Math.max(c.y, last + 0.5); last = c.y; } }
+  const now1 = hits.filter((a) => a.now), soon = hits.filter((a) => !a.now);
   const ends = [net.stations[stops[0]]?.n, net.stations[stops.at(-1)!]?.n];
   return (
     <>
-      <header className="head"><button type="button" className="round" aria-label="Back" onClick={back}><Icon n="back" /></button><div><h1>{r.sys === "subway" ? lineName(r) : r.n}</h1><p className="sub"><i className={`lamp ${st.level}`} />{st.text}</p></div><Bullet id={id} size={r.sys === "subway" ? 42 : 26} /></header>
+      <Head title={r.sys === "subway" ? lineName(r) : r.n} sub={<p className="sub"><i className={`lamp ${st.level}`} />{st.text}{gaps.usual > 0 && `, every ${mins(gaps.usual)}`}</p>} action={<Bullet id={id} size={r.sys === "subway" ? 40 : 24} />} />
       <div className="scroll">
-        {mine.length > 0 && <p className="lead">{mine.length} {mine.length === 1 ? "train is" : "trains are"} running{gaps.usual ? `, usually one every ${mins(gaps.usual)}` : ""}.{gaps.worst && gaps.worst.gap > Math.max(gaps.usual * 2, 11 * 60_000) && r.sys === "subway" ? ` Longest wait: ${mins(gaps.worst.gap)} at ${net.stations[gaps.worst.s].n}.` : ""}</p>}
-        {hits.filter((a) => a.now).length > 0 && <ul className="list">{hits.filter((a) => a.now).slice(0, 5).map((a) => <AlertRow key={a.id} a={a} />)}</ul>}
+        {gaps.worst && gaps.worst.gap > Math.max(gaps.usual * 2, 15 * 60_000) && r.sys === "subway" && <p className="lead">Longest wait is {mins(gaps.worst.gap)}, at {net.stations[gaps.worst.s].n}.</p>}
+        {now1.length > 0 && <More title="Service changes" count={now1.length}><ul className="list">{now1.slice(0, 8).map((a) => <AlertRow key={a.id} a={a} />)}</ul></More>}
         <div className="ways"><span>To {ends[0]}</span><span>To {ends[1]}</span></div>
         <div className="diagram" style={{ "--c": r.c, height: stops.length * H } as React.CSSProperties}>
           {stops.map((s, i) => <button type="button" key={s} style={{ top: i * H }} data-first={i === 0 || order[i] < 0} data-last={i === stops.length - 1 || order[i + 1] < 0} onClick={() => stationOf(s)}><i /><b>{net.stations[s].n}</b><Bullets ids={net.stations[s].routes.filter((q) => !same(q, id) && net.routes[q].sys === "subway")} size={15} /></button>)}
           {cars.map(({ t, y, down }) => <button type="button" key={t.id} className={`loco ${down ? "down" : "up"}`} style={{ transform: `translateY(${y * H}px)` }} data-late={stuck(net, t, now) ? 2 : (t.late ?? 0) >= 600 ? 2 : (t.late ?? 0) >= 300 ? 1 : 0} aria-label={`Train to ${net.stations[t.calls.at(-1)!.s].n}, due at ${net.stations[t.calls[t.next].s].n} ${clock(t.calls[t.next].arr)}`} onClick={() => trainOf(t.id)}><Bullet id={t.route} size={r.sys === "subway" ? 24 : 18} /></button>)}
         </div>
-        {hits.some((a) => !a.now) && <Section title="Coming up"><ul className="list">{hits.filter((a) => !a.now).slice(0, 6).map((a) => <AlertRow key={a.id} a={a} />)}</ul></Section>}
+        {soon.length > 0 && <More title="Coming up" count={soon.length}><ul className="list">{soon.slice(0, 8).map((a) => <AlertRow key={a.id} a={a} />)}</ul></More>}
       </div>
     </>
   );

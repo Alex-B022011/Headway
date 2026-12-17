@@ -73,7 +73,7 @@ describe("trips", () => {
 
 describe("notices", () => {
   const now = Date.UTC(2026, 11, 17, 15), alert = (type: string, start: number, end?: number) => ({ id: type, alert: { active_period: [{ start: now / 1000 + start, ...(end ? { end: now / 1000 + end } : {}) }], informed_entity: [{ route_id: "A" }, { stop_id: "A32" }], header_text: { translation: [{ language: "en", text: "[A] changes" }] }, "transit_realtime.mercury_alert": { alert_type: type } } });
-  it("splits current from planned", () => { const l = readAlerts(net, { entity: [alert("Planned - Stops Skipped", 3600), alert("Delays", -60), alert("Old", -600, -60)] }, "subway", now); expect(l.map((a) => [a.type, a.now, a.level])).toEqual([["Delays", true, "warn"], ["Stops Skipped", false, "plan"]]); expect(net.stations[l[0].stations[0]].n).toMatch(/W 4 St/); });
+  it("splits current from planned", () => { const l = readAlerts(net, { entity: [alert("Planned - Stops Skipped", 3600), alert("Delays", -60), alert("Old", -600, -60)] }, "subway", now); expect(l.map((a) => [a.type, a.now, a.level])).toEqual([["Delays", true, "warn"], ["Stops skipped", false, "plan"]]); expect(net.stations[l[0].stations[0]].n).toMatch(/W 4 St/); });
   it("reads outage times as New York time", () => expect(new Date(readOutages([{ equipment: "EL1", outagedate: "12/17/2026 09:00:00 AM", estimatedreturntoservice: "12/18/2026 06:00:00 PM", isupcomingoutage: "N", equipmenttype: "EL" }], now)[0].until).toISOString()).toBe("2026-12-18T23:00:00.000Z"));
   it("survives a broken feed", () => { expect(readAlerts(net, null, "subway", now)).toEqual([]); expect(readOutages(null as any, now)).toEqual([]); expect(parse(new ArrayBuffer(0)).trips).toEqual([]); });
 });

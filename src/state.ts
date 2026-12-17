@@ -7,17 +7,17 @@ import type { Timetable } from "./core/timetable";
 import { arrivals, build, type Arrival, type Train } from "./core/trains";
 import type { Trip } from "./core/plan";
 
-export type Page = { p: "station"; id: number } | { p: "train"; id: string } | { p: "line"; id: string } | { p: "lifts" };
-export type Tab = "near" | "trip" | "lines" | "alerts";
+export type Page = { p: "station"; id: number } | { p: "train"; id: string } | { p: "line"; id: string } | { p: "lifts" } | { p: "soon" };
+export type Tab = "near" | "trip" | "status";
 export interface Place { name: string; at: LngLat; station?: number; me?: boolean }
 export type Sheet = "peek" | "half" | "full";
 
-interface UI { tab: Tab; stack: Page[]; sheet: Sheet; search: null | "any" | "from" | "to"; me: LngLat | null; locating: boolean; denied: boolean; follow: boolean; from: Place | null; to: Place | null; trip: Trip | null; toast: string | null }
-export const useUI = create<UI>()(() => ({ tab: "near", stack: [], sheet: "half", search: null, me: null, locating: false, denied: false, follow: false, from: null, to: null, trip: null, toast: null }));
+interface UI { tab: Tab; stack: Page[]; sheet: Sheet; search: null | "any" | "from" | "to"; me: LngLat | null; locating: boolean; denied: boolean; follow: boolean; dir: "in" | "out" | "flat"; from: Place | null; to: Place | null; trip: Trip | null; toast: string | null }
+export const useUI = create<UI>()(() => ({ tab: "near", stack: [], sheet: "half", search: null, me: null, locating: false, denied: false, follow: false, dir: "flat", from: null, to: null, trip: null, toast: null }));
 export const ui = useUI.getState, setUI = useUI.setState;
-export const open = (page: Page) => setUI((s) => ({ stack: [...s.stack.filter((x) => JSON.stringify(x) !== JSON.stringify(page)), page].slice(-12), search: null, sheet: s.sheet === "peek" ? "half" : s.sheet, follow: page.p === "train" }));
-export const back = () => setUI((s) => ({ stack: s.stack.slice(0, -1), follow: false }));
-export const go = (tab: Tab) => setUI((s) => ({ tab, stack: [], search: null, follow: false, sheet: s.sheet === "peek" ? "half" : s.sheet }));
+export const open = (page: Page) => setUI((s) => ({ stack: [...s.stack.filter((x) => JSON.stringify(x) !== JSON.stringify(page)), page].slice(-12), search: null, sheet: s.sheet === "peek" ? "half" : s.sheet, follow: page.p === "train", dir: "in" }));
+export const back = () => setUI((s) => ({ stack: s.stack.slice(0, -1), follow: false, dir: "out" }));
+export const go = (tab: Tab) => setUI((s) => ({ tab, stack: [], search: null, follow: false, dir: "flat", sheet: s.sheet === "peek" ? "half" : s.sheet }));
 export const here = () => ui().stack.at(-1) ?? null;
 let toastTimer = 0;
 export const toast = (t: string) => { clearTimeout(toastTimer); setUI({ toast: t }); toastTimer = window.setTimeout(() => setUI({ toast: null }), 4200); };

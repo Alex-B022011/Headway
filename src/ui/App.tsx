@@ -3,16 +3,16 @@ import type { Net } from "../core/net";
 import type { Timetable } from "../core/timetable";
 import { LiveMap, type Theme } from "../map/map";
 import { back, go, here, locate, open, setUI, ui, useLive, usePrefs, useUI, watch, type Sheet, type Tab } from "../state";
-import { Alerts, Lifts } from "./Alerts";
+import { Lifts, Soon } from "./Alerts";
 import { Ctx, Icon, useNow } from "./bits";
-import { Line, Lines } from "./Lines";
+import { Line, Status } from "./Lines";
 import { Near } from "./Near";
 import { Search } from "./Search";
 import { Station } from "./Station";
 import { TrainPage } from "./TrainPage";
 import { Trips } from "./Trips";
 
-const TABS: [Tab, string][] = [["near", "Nearby"], ["trip", "Trips"], ["lines", "Lines"], ["alerts", "Alerts"]];
+const TABS: [Tab, string][] = [["near", "Nearby"], ["trip", "Directions"], ["status", "Status"]];
 const wide = () => matchMedia("(min-width: 900px)").matches;
 
 export function App({ net, tt }: { net: Net; tt: () => Timetable | null }) {
@@ -69,23 +69,23 @@ export function App({ net, tt }: { net: Net; tt: () => Timetable | null }) {
     <Ctx.Provider value={{ net, tt }}>
       <div className={`app sheet-${s.sheet} ${drag != null ? "dragging" : ""}`} style={drag != null ? ({ "--drag": `${drag}px` } as CSSProperties) : undefined}>
         <div ref={el} className="map" />
-        <div className="bar"><button type="button" className="find" onClick={() => setUI({ search: "any" })}><Icon n="search" size={21} />Station, line or address</button><Freshness /></div>
+        <div className="bar"><button type="button" className="find" onClick={() => setUI({ search: "any" })}><Icon n="search" size={21} />Search</button><Freshness /></div>
         <div className="tools">
           <button type="button" aria-label="Map options" aria-expanded={layers} onClick={() => setLayers(!layers)}><Icon n="layers" /></button>
           <button type="button" aria-label="Show where I am" aria-pressed={!!s.me} onClick={() => locate((at) => map.current?.fly(at, 14.5))}><Icon n="locate" /></button>
           {layers && <div className="options">
             {([["subway", "Subway"], ["lirr", "LIRR"], ["mnr", "Metro-North"]] as const).map(([k, n]) => <label className="switch" key={k}><span>{n}</span><input type="checkbox" checked={prefs.show[k]} onChange={(e) => usePrefs.setState({ show: { ...prefs.show, [k]: e.target.checked } })} /></label>)}
             <label className="switch"><span>Dark map</span><input type="checkbox" checked={theme === "dark"} onChange={(e) => usePrefs.setState({ theme: e.target.checked ? "dark" : "light" })} /></label>
-            <p className="key"><i className="warn" />5 min late or more<i className="bad" />10 min late, or stopped</p>
+            <p className="key"><i />5+ min late<i className="bad" />10+ min late or stopped</p>
           </div>}
         </div>
         <main ref={sheet} className="sheet">
           <button type="button" className="grip" aria-label="Resize panel" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { grab.current = null; setDrag(null); }}><i /></button>
-          <div className="page" key={key}>
-            {page?.p === "station" ? <Station id={page.id} /> : page?.p === "train" ? <TrainPage id={page.id} /> : page?.p === "line" ? <Line id={page.id} /> : page?.p === "lifts" ? <Lifts /> : s.tab === "near" ? <Near /> : s.tab === "trip" ? <Trips /> : s.tab === "lines" ? <Lines /> : <Alerts />}
+          <div className="page" key={key} data-dir={s.dir}>
+            {page?.p === "station" ? <Station id={page.id} /> : page?.p === "train" ? <TrainPage id={page.id} /> : page?.p === "line" ? <Line id={page.id} /> : page?.p === "lifts" ? <Lifts /> : page?.p === "soon" ? <Soon /> : s.tab === "near" ? <Near /> : s.tab === "trip" ? <Trips /> : <Status />}
           </div>
         </main>
-        <nav className="tabs" aria-label="Main">{TABS.map(([t, n]) => <button type="button" key={t} aria-current={s.tab === t ? "page" : undefined} onClick={() => go(t)}><Icon n={t} size={25} />{n}</button>)}</nav>
+        <nav className="tabs" aria-label="Main" style={{ "--at": TABS.findIndex(([t]) => t === s.tab) } as CSSProperties}>{TABS.map(([t, n]) => <button type="button" key={t} aria-current={s.tab === t ? "page" : undefined} onClick={() => go(t)}><Icon n={t} size={25} />{n}</button>)}</nav>
         {s.search && <Search />}
         {s.toast && <p className="toast" role="status">{s.toast}</p>}
       </div>
@@ -96,6 +96,6 @@ export function App({ net, tt }: { net: Net; tt: () => Timetable | null }) {
 /** Says how old the picture is, so nobody trusts a frozen map. */
 function Freshness() {
   const { updated, offline, down } = useLive(), now = useNow(1000), age = Math.round((now - updated) / 1000), old = offline || age > 75;
-  const text = !updated ? (offline ? "No signal" : "Connecting") : old ? `${age < 120 ? `${age} sec` : `${Math.round(age / 60)} min`} old` : down.length ? `${down.map((d) => ({ subway: "Some subway lines", lirr: "LIRR", mnr: "Metro-North" })[d]).join(", ")} missing` : "Live";
-  return <span className={`fresh ${!updated || old || down.length ? "stale" : ""}`}><i />{text}</span>;
+  const text = !updated ? (offline ? "No signal" : "Connecting") : old ? `${age < 120 ? `${age} sec` : `${Math.round(age / 60)} min`} old` : down.length ? `${down.map((d) => ({ subway: "Some subway lines", lirr: "LIRR", mnr: "Metro-North" })[d]).join(", ")} missing` : "";
+  return <span className={`fresh ${!updated || old || down.length ? "stale" : ""}`}><i />{text || <span className="sr">Live</span>}</span>;
 }
